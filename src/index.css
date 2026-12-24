@@ -1,0 +1,6 @@
+:root { color-scheme: dark; }
+html, body, #root { margin: 0; height: 100%; background: #121412; }
+body { font-family: "Assistant", "Segoe UI", system-ui, sans-serif; color: #efe7da; }
+.nf { min-height: 100%; display: grid; place-content: center; text-align: center; gap: 8px; }
+.nf h1 { margin: 0; font-size: 4rem; font-weight: 300; color: #a59c8c; }
+.nf a { color: #c9a465; }

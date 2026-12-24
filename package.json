@@ -1,0 +1,28 @@
+{
+  "name": "virtual-gallery-3d",
+  "private": true,
+  "version": "0.1.0",
+  "description": "A 3D virtual gallery in the browser (Three.js). Standalone static demo.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "lint": "eslint .",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "react-router-dom": "^7.18.4",
+    "three": "0.160.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.19.0",
+    "@vitejs/plugin-react": "^6.0.5",
+    "eslint": "^9.19.0",
+    "eslint-plugin-react": "^7.37.4",
+    "eslint-plugin-react-hooks": "^5.0.0",
+    "globals": "^15.14.0",
+    "vite": "^8.2.0"
+  }
+}
