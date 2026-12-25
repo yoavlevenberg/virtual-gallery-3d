@@ -4,13 +4,13 @@
 // can replace this one file later without touching the page.
 //
 // Storage: seed data from src/data/seed.js, plus the visitor's changes in localStorage.
-// Visitor uploads of images are kept as data URLs, up to a size cap. Videos and anything that
-// does not fit are kept in memory for this tab only (object URLs).
+// Visitor photos and videos are files in IndexedDB (blobStore.js); a row only holds the file's key.
+// What the browser refuses to store stays in memory for this tab only (object URLs).
+import { putFile, getFile, deleteFile, clearFiles } from "@/lib/blobStore";
 import { seedExhibits, seedSettings, DEFAULT_QUESTION, DEFAULT_HINT, DEFAULT_ANSWER_HASH } from "@/data/seed";
 
 const KEY = "vg3d-demo-v1";
-export const MAX_STORED_BYTES = 3 * 1024 * 1024;   // total for visitor images kept across reloads
-export const MAX_VIDEO_BYTES = 30 * 1024 * 1024;   // demo videos live in memory only
+export const MAX_VIDEO_BYTES = 60 * 1024 * 1024;
 
 const memory = { created: [], patches: {}, deleted: [], settings: null };
 
@@ -67,20 +67,32 @@ function exhibits() {
 
 const delay = v => Promise.resolve(v);
 
+// A stored file gets one address for as long as the tab is open.
+const urls = new Map();   // file key -> object URL
+async function resolveUrl(row) {
+  if (!row?.file_key) return row;
+  if (!urls.has(row.file_key)) {
+    const blob = await getFile(row.file_key).catch(() => null);
+    if (!blob) return { ...row, file_url: "", missing: true };
+    urls.set(row.file_key, URL.createObjectURL(blob));
+  }
+  return { ...row, file_url: urls.get(row.file_key) };
+}
+
 export const Exhibit = {
   async list(sort, limit) {
     const rows = sortRows(exhibits(), sort);
-    return delay(limit ? rows.slice(0, limit) : rows);
+    return Promise.all((limit ? rows.slice(0, limit) : rows).map(resolveUrl));
   },
   async filter(query, sort, limit) {
     const rows = sortRows(exhibits().filter(r => matches(r, query)), sort);
-    return delay(limit ? rows.slice(0, limit) : rows);
+    return Promise.all((limit ? rows.slice(0, limit) : rows).map(resolveUrl));
   },
-  async get(id) { return delay(exhibits().find(r => r.id === id) || null); },
+  async get(id) { return resolveUrl(exhibits().find(r => r.id === id) || null); },
   async create(data) {
     const row = { id: newId(), created_date: new Date().toISOString(), caption: "", ...data };
     commit(() => { memory.created.push(row); });
-    return delay(row);
+    return resolveUrl(row);
   },
   async update(id, data) {
     const row = exhibits().find(r => r.id === id);
@@ -89,7 +101,7 @@ export const Exhibit = {
       if (memory.created.some(x => x.id === id)) memory.created = memory.created.map(x => (x.id === id ? { ...x, ...data } : x));
       else memory.patches[id] = { ...(memory.patches[id] || {}), ...data };
     });
-    return delay({ ...row, ...data });
+    return resolveUrl({ ...row, ...data });
   },
   async delete(id) {
     const gone = memory.created.find(x => x.id === id);
@@ -98,7 +110,10 @@ export const Exhibit = {
       else if (!memory.deleted.includes(id)) memory.deleted.push(id);
       delete memory.patches[id];
     });
-    if (gone && String(gone.file_url).startsWith("blob:")) URL.revokeObjectURL(gone.file_url);
+    if (gone?.file_key) {
+      deleteFile(gone.file_key).catch(() => {});
+      URL.revokeObjectURL(urls.get(gone.file_key)); urls.delete(gone.file_key);
+    } else if (gone && String(gone.file_url).startsWith("blob:")) URL.revokeObjectURL(gone.file_url);
     return delay({ id });
   },
 };
@@ -123,28 +138,20 @@ export const MuseumSettings = {
 };
 
 /** Forget every visitor change and go back to the seed. */
-export function resetDemo() {
+export async function resetDemo() {
   memory.created = []; memory.patches = {}; memory.deleted = []; memory.settings = null;
   try { window.localStorage.removeItem(KEY); } catch { /* ignore */ }
+  await clearFiles().catch(() => {});
 }
 
-const readAsDataUrl = file => new Promise((resolve, reject) => {
-  const fr = new FileReader();
-  fr.onload = () => resolve(String(fr.result));
-  fr.onerror = () => reject(fr.error || new Error("read"));
-  fr.readAsDataURL(file);
-});
-
-function storedBytes() {
-  return memory.created.reduce((n, x) => n + (String(x.file_url).startsWith("data:") ? x.file_url.length : 0), 0);
-}
-
-/** Local replacement for an upload. Returns { file_url, persistent }. */
+/** Local replacement for an upload. Returns the fields of the new row, and whether it survives a reload. */
 export async function saveFileLocally(file) {
-  const isVideo = file.type.startsWith("video/");
-  if (!isVideo) {
-    const url = await readAsDataUrl(file);
-    if (storedBytes() + url.length <= MAX_STORED_BYTES) return { file_url: url, persistent: true };
+  const file_key = newId();
+  try {
+    await putFile(file_key, file);
+    navigator.storage?.persist?.().catch(() => {});   // ask the browser not to clear it when space runs low
+    return { fields: { file_key }, persistent: true };
+  } catch {
+    return { fields: { file_url: URL.createObjectURL(file) }, persistent: false };
   }
-  return { file_url: URL.createObjectURL(file), persistent: false };
 }

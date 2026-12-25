@@ -2,8 +2,13 @@
 // Demo build: data comes from src/lib/dataStore.js (seed + localStorage), no server.
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Exhibit, MuseumSettings, saveFileLocally, resetDemo, MAX_VIDEO_BYTES } from "@/lib/dataStore";
-import { createMuseum, samplePainting } from "@/components/museum/museumEngine";
+import { createMuseum } from "@/components/museum/museumEngine";
+import { samplePainting } from "@/components/museum/museumTextures";
 import MuseumIntro from "@/components/museum/MuseumIntro";
+import GiftPanel from "@/components/museum/GiftPanel";
+import { embeddedGift, parseGift } from "@/lib/gift";
+import { sha256Hex } from "@/lib/sha256";
+import { DEFAULT_ANSWER_HASH } from "@/data/seed";
 
 const SALT = "museum-lock-v1:";
 const UNLOCK_KEY = "mz-unlocked";
@@ -22,7 +27,9 @@ export function normalizeAnswer(s) {
     .map(p => (/^\d+$/.test(p) ? String(parseInt(p, 10)) : p)).join("");
 }
 export async function hashAnswer(s) {
-  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(SALT + normalizeAnswer(s)));
+  const bytes = new TextEncoder().encode(SALT + normalizeAnswer(s));
+  if (!globalThis.crypto?.subtle) return sha256Hex(bytes);
+  const buf = await crypto.subtle.digest("SHA-256", bytes);
   return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");
 }
 let assetsPromise = null;
@@ -54,20 +61,39 @@ const Icon = {
   eye: <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="M2 10s3-5.5 8-5.5S18 10 18 10s-3 5.5-8 5.5S2 10 2 10z" /><circle cx="10" cy="10" r="2.6" /></svg>,
   full: <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M3 7V3h4M17 7V3h-4M3 13v4h4M17 13v4h-4" /></svg>,
   gear: <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7"><circle cx="10" cy="10" r="2.8" /><path d="M10 2.5v2.2M10 15.3v2.2M2.5 10h2.2M15.3 10h2.2M4.7 4.7l1.5 1.5M13.8 13.8l1.5 1.5M4.7 15.3l1.5-1.5M13.8 6.2l1.5-1.5" /></svg>,
+  gift: <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="M3 9.5h14V17H3zM2 6h16v3.5H2zM10 6v11M10 6S9 2.5 6.8 2.8 6 6 10 6zM10 6s1-3.500 3.200-3.200S14 6 10 6z" /></svg>,
   key: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"><circle cx="8" cy="12" r="4.2" /><path d="M12.2 12H21M18 12v3.2M15.5 12v2.4" /></svg>,
   pen: <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="M4 16.2h3.2L16 7.4 12.6 4 3.8 12.8v3.4z" /><path d="M11.4 5.2 14.8 8.6" /></svg>,
 };
 
+async function confirmReset() {
+  if (!window.confirm("לאפס את הדמו ולמחוק את כל השינויים שנעשו כאן?")) return;
+  await resetDemo(); window.location.reload();
+}
+
+/* ---------- opening a gift file ---------- */
+function OpenGift({ onOpen, onFail, className }) {
+  const ref = useRef(null);
+  async function pick(e) {
+    const f = e.target.files?.[0]; e.target.value = "";
+    if (!f) return;
+    try { onOpen(await parseGift(f)); } catch { onFail("זה לא קובץ מתנה של המוזיאון, או שהוא לא הגיע שלם."); }
+  }
+  return (
+    <>
+      <button type="button" className={className || "mz-btn mz-ghost"} onClick={() => ref.current?.click()}>פתיחת קובץ מתנה</button>
+      <input ref={ref} type="file" accept=".html,.htm,text/html" hidden onChange={pick} />
+    </>
+  );
+}
+
 /* ---------- lock screen ---------- */
-function LockScreen({ settings, onUnlock }) {
+function LockScreen({ settings, onUnlock, isGift, onGift }) {
   const [val, setVal] = useState("");
   const [tries, setTries] = useState(0);
   const [err, setErr] = useState("");
   const [checking, setChecking] = useState(false);
   const [shake, setShake] = useState(0);
-  function doReset() {
-    if (window.confirm("לאפס את הדמו ולמחוק את כל השינויים שנעשו כאן?")) { resetDemo(); window.location.reload(); }
-  }
   async function submit(e) {
     e.preventDefault();
     if (!val.trim() || checking) return;
@@ -91,7 +117,12 @@ function LockScreen({ settings, onUnlock }) {
         <input id="mz-answer" value={val} onChange={e => setVal(e.target.value)} autoComplete="off" autoCapitalize="off" spellCheck="false" placeholder="התשובה שלך" autoFocus />
         <button type="submit" className="mz-btn mz-primary mz-wide" disabled={checking}>{checking ? "בודקים…" : "פתחו את הדלת"}</button>
         <p className="mz-lock-err" role="alert">{err}</p>
-        <button type="button" className="mz-btn mz-ghost" onClick={doReset}>איפוס הדמו</button>
+        {isGift ? null : (
+          <div className="mz-lock-more">
+            <OpenGift onOpen={onGift} onFail={setErr} />
+            <button type="button" className="mz-btn mz-ghost" onClick={confirmReset}>איפוס הדמו</button>
+          </div>
+        )}
         {tries >= 2 && settings.hint ? <p className="mz-lock-hint">רמז: {settings.hint}</p> : null}
       </form>
     </div>
@@ -99,7 +130,7 @@ function LockScreen({ settings, onUnlock }) {
 }
 
 /* ---------- settings (owner) ---------- */
-function SettingsPanel({ settings, onClose, onSaved, onPreview }) {
+function SettingsPanel({ settings, onClose, onSaved, onPreview, onGift }) {
   const [title, setTitle] = useState(settings?.title || "המוזיאון שלנו");
   const [dedication, setDedication] = useState(settings?.dedication || "");
   const [question, setQuestion] = useState(settings?.question || "");
@@ -132,7 +163,7 @@ function SettingsPanel({ settings, onClose, onSaved, onPreview }) {
         <h2 id="mz-set-title">הגדרות המוזיאון</h2>
         <div className="mz-field"><label htmlFor="mz-f-title">שם המוזיאון</label>
           <input id="mz-f-title" value={title} onChange={e => setTitle(e.target.value)} maxLength={80} /></div>
-        <div className="mz-field"><label htmlFor="mz-f-ded">הקדשה (מופיעה על השלט בסוף האולם)</label>
+        <div className="mz-field"><label htmlFor="mz-f-ded">הקדשה (מופיעה על הקיר, מתחת לשם)</label>
           <input id="mz-f-ded" value={dedication} onChange={e => setDedication(e.target.value)} maxLength={60} placeholder="למשל: תערוכת דמו" /></div>
         <fieldset className="mz-fieldset">
           <legend>המנעול בכניסה</legend>
@@ -150,6 +181,10 @@ function SettingsPanel({ settings, onClose, onSaved, onPreview }) {
           <button type="button" className="mz-btn" onClick={onClose}>סגור</button>
           <button type="button" className="mz-btn mz-ghost" onClick={onPreview}>צפה כמו שאורח יראה</button>
         </div>
+        <div className="mz-sheet-actions mz-sheet-more">
+          <OpenGift onOpen={onGift} onFail={setMsg} />
+          <button type="button" className="mz-btn mz-ghost" onClick={confirmReset}>איפוס הדמו</button>
+        </div>
       </form>
     </div>
   );
@@ -161,19 +196,22 @@ export default function Museum() {
   const [settings, setSettings] = useState(null);
   const [rows, setRows] = useState([]);
   const [rowsLoaded, setRowsLoaded] = useState(false);
-    const [guestPreview, setGuestPreview] = useState(false);
+  const [gift, setGift] = useState(embeddedGift);   // someone's gift: shown as it is, never edited or saved
+  const [isPage] = useState(() => !!gift);           // this page is itself the gift file
+  const [showGift, setShowGift] = useState(false);
+  const [guestPreview, setGuestPreview] = useState(false);
   const [engineError, setEngineError] = useState("");
   const [toast, setToastState] = useState(null);
   const [near, setNear] = useState(null);
   const [lb, setLb] = useState(null);
-  const [firstPerson, setFirstPerson] = useState(false);
+  const [firstPerson, setFirstPerson] = useState(true);
   const [busy, setBusy] = useState("");
   const [showSettings, setShowSettings] = useState(false);
   const [armed, setArmed] = useState(false);
   const [intro, setIntro] = useState(true);
   const [caption, setCaption] = useState("");
     const canvasRef = useRef(null), engineRef = useRef(null), fileRef = useRef(null), toastTimer = useRef(0), pendingWalk = useRef(null);
-  const admin = !guestPreview;   // demo: every visitor can edit, locally
+  const admin = !guestPreview && !gift;   // demo: every visitor can edit, locally
   const canFs = typeof document !== "undefined" && !!document.documentElement.requestFullscreen;
   const coarse = typeof window !== "undefined" && window.matchMedia("(pointer:coarse)").matches;
 
@@ -199,7 +237,8 @@ export default function Museum() {
     (async () => {
       const assets = ensureAssets();
       let s = null;
-      try { const list = await MuseumSettings.list("-created_date", 1); s = (list && list[0]) || null; } catch { s = null; }
+      if (gift) { s = gift.settings; setRows(gift.rows); setRowsLoaded(true); document.title = s.title || document.title; }
+      else try { const list = await MuseumSettings.list("-created_date", 1); s = (list && list[0]) || null; } catch { s = null; }
       await assets;
       if (!alive) return;
       setSettings(s);
@@ -207,7 +246,14 @@ export default function Museum() {
       setPhase(locked ? "locked" : "open");
     })();
     return () => { alive = false; };
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function openGift(g) {
+    setGift(g); setSettings(g.settings); setRows(g.rows); setRowsLoaded(true);
+    setShowSettings(false); setLb(null); setGuestPreview(false); setIntro(true);
+    engineRef.current?.toEntrance();
+    setPhase(g.settings.answer_hash ? "locked" : "open");
+  }
 
   /* exhibits load only after the door is open */
   useEffect(() => {
@@ -243,7 +289,7 @@ export default function Museum() {
     if (pendingWalk.current) { eng.walkTo(pendingWalk.current); pendingWalk.current = null; }
   }, [items, phase]);
   useEffect(() => { engineRef.current?.setSign(settings?.title, settings?.dedication); }, [settings, phase]);
-  useEffect(() => { engineRef.current?.setPaused(!!lb || showSettings || intro); }, [lb, showSettings, intro, phase]);
+  useEffect(() => { engineRef.current?.setPaused(!!lb || showSettings || showGift || intro); }, [lb, showSettings, showGift, intro, phase]);
   useEffect(() => { engineRef.current?.setFirstPerson(firstPerson); }, [firstPerson, phase]);
   useEffect(() => {
     if (!lb) return;
@@ -264,12 +310,12 @@ export default function Museum() {
     for (let i = 0; i < files.length; i++) {
       setBusy(files.length > 1 ? `מעלה ${i + 1} מתוך ${files.length}…` : "מעלה…");
       const f = files[i], isVideo = f.type.startsWith("video/");
-      if (isVideo && f.size > MAX_VIDEO_BYTES) { showToast(`"${f.name}" גדול מ־30MB, אז דילגתי עליו.`, true); continue; }
+      if (isVideo && f.size > MAX_VIDEO_BYTES) { showToast(`"${f.name}" גדול מ־60MB, אז דילגתי עליו.`, true); continue; }
       try {
         const file = isVideo ? f : await prepImage(f);
-        const { file_url, persistent } = await saveFileLocally(file);
+        const { fields, persistent } = await saveFileLocally(file);
         if (!persistent) notSaved++;
-        const row = await Exhibit.create({ file_url, kind: isVideo ? "video" : "image", caption: "" });
+        const row = await Exhibit.create({ ...fields, kind: isVideo ? "video" : "image", caption: "" });
         added.push({ created_date: new Date().toISOString(), ...row });
       } catch (e) {
         showToast(`ההוספה של "${f.name}" נכשלה${e?.message ? " (" + e.message + ")" : ""}.`, true);
@@ -280,7 +326,7 @@ export default function Museum() {
       pendingWalk.current = added[added.length - 1].id;
       setRows(r => [...r, ...added]);
       showToast((added.length === 1 ? "התמונה נתלתה על הקיר." : `${added.length} מוצגים נתלו על הקירות.`)
-        + (notSaved ? " בדמו, תמונה מעל כ־2MB (וכל סרטון) נשארת רק עד הרענון." : ""));
+        + (notSaved ? " הדפדפן לא הסכים לשמור, אז הם יישארו רק עד הרענון." : ""));
     }
   }
   async function saveCaption() {
@@ -309,8 +355,8 @@ export default function Museum() {
   if (phase === "loading") return <div className="mz-root mz-center" dir="rtl"><p className="mz-loading">פותחים את דלתות המוזיאון…</p></div>;
   if (phase === "locked") return (
     <div className="mz-root">
-      <LockScreen settings={settings} onUnlock={() => { setPhase("open"); showToast("ברוכים הבאים · " + (settings?.title || "המוזיאון שלנו")); }} />
-      <p className="mz-demo-note" dir="rtl">מצב דמו</p>
+      <LockScreen settings={settings} isGift={!!gift} onGift={openGift} onUnlock={() => { setPhase("open"); showToast("ברוכים הבאים · " + (settings?.title || "המוזיאון שלנו")); }} />
+      {gift ? null : <p className="mz-demo-note" dir="rtl">מצב דמו</p>}
       {guestPreview ? <button type="button" className="mz-chip" onClick={() => { setGuestPreview(false); setPhase("open"); }}>יציאה מתצוגת אורח</button> : null}
     </div>
   );
@@ -322,7 +368,7 @@ export default function Museum() {
 
   return (
     <div className="mz-root">
-      <canvas ref={canvasRef} className="mz-scene" tabIndex={0} aria-label="אולם המוזיאון. הקישו על תמונה כדי להגדיל אותה" />
+      <canvas ref={canvasRef} className="mz-scene" tabIndex={0} aria-label="חדרי המוזיאון. הקישו על תמונה כדי להגדיל אותה" />
       {engineError ? <div className="mz-root mz-center" dir="rtl"><p className="mz-loading">{engineError}</p></div> : null}
 
       <div className="mz-hud" dir="rtl">
@@ -335,14 +381,12 @@ export default function Museum() {
             {admin ? (
               <>
                 <button type="button" className="mz-btn mz-primary" onClick={() => fileRef.current?.click()} disabled={!!busy}>
-                  {Icon.plus}<span>{busy || "הוסף תמונות"}</span>
+                  {Icon.plus}<span>{busy || <>הוסף<span className="mz-lbl"> תמונות</span></>}</span>
                 </button>
+                <button type="button" className="mz-btn" onClick={() => setShowGift(true)} disabled={!!busy}>{Icon.gift}<span><span className="mz-lbl">הכנת </span>מתנה</span></button>
                 <button type="button" className="mz-btn mz-icon" onClick={() => setShowSettings(true)} aria-label="הגדרות" title="הגדרות">{Icon.gear}</button>
               </>
             ) : null}
-            <button type="button" className="mz-btn" onClick={() => { if (window.confirm("לאפס את הדמו ולמחוק את כל השינויים שנעשו כאן?")) { resetDemo(); window.location.reload(); } }} title="איפוס הדמו">
-              <span>איפוס דמו</span>
-            </button>
             <button type="button" className="mz-btn" onClick={() => setFirstPerson(v => !v)} title="החלפת זווית מבט">
               {Icon.eye}<span className="mz-lbl">{firstPerson ? "מבט מאחור" : "מבט מהעיניים"}</span>
             </button>
@@ -355,12 +399,13 @@ export default function Museum() {
         <div className="mz-bottom">
           {near ? <button type="button" className="mz-btn mz-near" onClick={() => setLb(near)}>להגדלה: {near.title}</button> : null}
           <p className="mz-hint">{coarse
-            ? "אגודל שמאל: הליכה · גרירה בצד ימין: הסתכלות · הקשה על תמונה: הגדלה"
-            : "WASD או חצים: הליכה · גרירה: הסתכלות · לחיצה על תמונה: הגדלה"}</p>
+            ? "הקשה על הרצפה: הליכה לשם · גרירה בצד ימין: הסתכלות · הקשה על תמונה: הגדלה"
+            : "WASD, חצים או לחיצה על הרצפה: הליכה · גרירה: הסתכלות · לחיצה על תמונה: הגדלה"}</p>
         </div>
       </div>
 
-      <p className="mz-demo-note" dir="rtl">מצב דמו · הכל נשמר רק בדפדפן הזה, בלי שרת</p>
+      {gift ? null : <p className="mz-demo-note" dir="rtl">מצב דמו · הכול נשמר רק בדפדפן הזה, בלי שרת</p>}
+      {gift && !isPage ? <button type="button" className="mz-chip" onClick={() => window.location.reload()}>חזרה למוזיאון שלי</button> : null}
       {guestPreview ? <button type="button" className="mz-chip" onClick={() => setGuestPreview(false)}>יציאה מתצוגת אורח</button> : null}
       {toast ? <div className={"mz-toast" + (toast.err ? " mz-err" : "")} dir="rtl" role="status">{toast.text}</div> : null}
       <input ref={fileRef} type="file" accept="image/*,video/*" multiple hidden onChange={e => { const f = e.target.files; if (f && f.length) handleFiles(f); e.target.value = ""; }} />
@@ -394,7 +439,7 @@ export default function Museum() {
             <div className="mz-lb-actions">
               {admin && lbRow ? <button type="button" className={"mz-btn mz-danger" + (armed ? " mz-armed" : "")} onClick={removeExhibit}>{armed ? "לחץ שוב כדי להסיר" : "הסר מהקיר"}</button> : null}
               {admin && lbItem.kind === "sample" ? <button type="button" className="mz-btn mz-primary" onClick={() => { setLb(null); fileRef.current?.click(); }}>הוסף תמונות</button> : null}
-              <button type="button" className="mz-btn" onClick={() => setLb(null)} autoFocus>חזרה לאולם</button>
+              <button type="button" className="mz-btn" onClick={() => setLb(null)} autoFocus>חזרה למוזיאון</button>
             </div>
           </div>
         </div>
@@ -402,12 +447,14 @@ export default function Museum() {
 
       {showSettings ? (
         <SettingsPanel
-          settings={settings}
+          settings={settings} onGift={openGift}
           onClose={() => setShowSettings(false)}
           onSaved={s => { setSettings(s); setShowSettings(false); showToast("ההגדרות נשמרו."); }}
           onPreview={() => { setShowSettings(false); setGuestPreview(true); if (settings?.answer_hash) setPhase("locked"); }}
         />
       ) : null}
+
+      {showGift ? <GiftPanel settings={settings} rows={rows} demoLock={settings?.answer_hash === DEFAULT_ANSWER_HASH} onClose={() => setShowGift(false)} /> : null}
     </div>
   );
 }
@@ -466,7 +513,7 @@ const CSS = `
 .mz-lb-actions{display:flex;gap:8px;flex-wrap:wrap}
 .mz-caption{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
 .mz-caption input{flex:1 1 12em;min-width:0}
-.mz-root input:not([type=file]){font:inherit;font-size:16px;color:var(--fg);background:rgba(239,231,218,.06);border:1px solid var(--line);border-radius:4px;padding:10px 12px}
+.mz-root input:not([type=file]):not([type=checkbox]){font:inherit;font-size:16px;color:var(--fg);background:rgba(239,231,218,.06);border:1px solid var(--line);border-radius:4px;padding:10px 12px}
 .mz-root input::placeholder{color:var(--muted);opacity:.8}
 .mz-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 .mz-lock{position:absolute;inset:0;display:grid;place-items:center;overflow-y:auto;
@@ -506,7 +553,14 @@ const CSS = `
 .mz-fieldset{border:1px solid var(--line);border-radius:4px;padding:12px 14px 14px;margin:0;display:flex;flex-direction:column;gap:12px;min-width:0}
 .mz-fieldset legend{padding:0 6px;font-weight:700;color:var(--brass);font-size:.9rem}
 .mz-note{margin:0;font-size:.8rem;color:var(--muted);line-height:1.5}
+.mz-note-big{font-size:.92rem;color:var(--fg)}
 .mz-sheet-actions{display:flex;gap:8px;flex-wrap:wrap}
+.mz-sheet-more{border-top:1px solid var(--line);padding-top:12px}
+.mz-lock-more{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+.mz-check{display:flex;gap:9px;align-items:center;font-size:.92rem;cursor:pointer;min-height:32px}
+.mz-check input{width:19px;height:19px;accent-color:var(--brass);flex:none}
+.mz-gift-ready{display:flex;flex-direction:column;gap:10px;border:1px solid rgba(201,164,101,.5);background:rgba(201,164,101,.1);border-radius:4px;padding:12px 14px}
+a.mz-btn{text-decoration:none}
 @media (max-width:480px){.mz-brand h1{font-size:1.15rem}.mz-lbl{display:none}.mz-btn{padding:9px 11px}.mz-lock-card h1{font-size:1.7rem}}
 @media (prefers-reduced-motion:reduce){.mz-root *{animation:none!important;transition:none!important}}
 `;

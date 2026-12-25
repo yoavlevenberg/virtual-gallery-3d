@@ -12,15 +12,15 @@ const PI = Math.PI;
  * (y = 0.9) or the shoulder (y = 1.44) with its geometry hanging below the pivot.
  */
 export function buildAvatar({ lin, shadowTex }) {
-  // Lambert keeps the hall's lamplight look; colours go through the engine's `lin`.
-  const lam = hex => new THREE.MeshLambertMaterial({ color: lin(hex) });
-  const coatMat = lam(0xc9a465);
-  const trimMat = lam(0x9d7c44);
+  // Lit by the environment map, like the rest of the furniture; colours go through the engine's `lin`.
+  const lam = hex => new THREE.MeshStandardMaterial({ color: lin(hex), roughness: 0.8, envMapIntensity: 0.75 });
+  const coatMat = lam(0x3a4148);
+  const trimMat = lam(0x2c3136);
   const skinMat = lam(0xd9b796);
   const hairMat = lam(0x2a2622);
-  const trouserMat = lam(0x2a2622);
+  const trouserMat = lam(0x23211f);
   const shoeMat = lam(0x1b1814);
-  const collarMat = new THREE.MeshLambertMaterial({ color: lin(0xefe6d5), side: THREE.DoubleSide });
+  const collarMat = new THREE.MeshStandardMaterial({ color: lin(0xefe6d5), roughness: 0.8, envMapIntensity: 0.75, side: THREE.DoubleSide });
   const brassMat = lam(0xa8813f);
 
   const avatar = new THREE.Group();
@@ -72,6 +72,7 @@ export function buildAvatar({ lin, shadowTex }) {
     const p = new THREE.Group();
     p.position.set(side * 0.245, SHOULDER, 0);
     p.rotation.z = side * 0.07; // a slight outward hang; the engine drives rotation.x
+    const top = new THREE.Mesh(new THREE.SphereGeometry(0.0555, 14, 12), coatMat); p.add(top);
     const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.048, 0.30, 12), coatMat);
     upper.position.y = -0.15; p.add(upper);
     const elbow = new THREE.Mesh(new THREE.SphereGeometry(0.048, 12, 10), coatMat);
@@ -87,8 +88,8 @@ export function buildAvatar({ lin, shadowTex }) {
   const armL = arm(-1), armR = arm(1);
 
   [-1, 1].forEach(s => { // shoulder caps blend sleeve into coat
-    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.075, 14, 12), coatMat);
-    cap.position.set(s * 0.187, 1.442, 0); cap.scale.set(1.1, 0.9, 0.85); add(cap);
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.075, 18, 14), coatMat);
+    cap.position.set(s * 0.175, 1.425, 0); cap.scale.set(1.25, 0.86, 0.8); add(cap);
   });
 
   /* ---------- neck, head, face ---------- */

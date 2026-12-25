@@ -1,5 +1,5 @@
 // MuseumIntro.jsx — the opening layer at the entrance: the museum's name, its dedication
-// and how to walk around. It covers the hall until the visitor presses the button.
+// and how to walk around. It covers the rooms until the visitor presses the button.
 import React from "react";
 
 export default function MuseumIntro({ title, dedication, count, coarse, onEnter }) {
@@ -11,23 +11,23 @@ export default function MuseumIntro({ title, dedication, count, coarse, onEnter 
         {dedication ? <p className="mz-intro-ded">{dedication}</p> : null}
         <p className="mz-intro-count">{count
           ? `${count} ${count === 1 ? "מוצג תלוי" : "מוצגים תלויים"} על הקירות`
-          : "האולם עוד ריק ומחכה למוצגים הראשונים"}</p>
+          : "הקירות עוד ריקים ומחכים למוצגים הראשונים"}</p>
         <ul className="mz-intro-how">
           {coarse ? (
             <>
-              <li>אגודל שמאל — גרירה עגולה כדי ללכת באולם</li>
+              <li>הקשה על הרצפה, או גרירה בצד שמאל — ללכת</li>
               <li>גרירה בצד ימין של המסך — להסתכל מסביב</li>
-              <li>הקשה על תמונה — הגדלה, והקשה על &quot;חזרה לאולם&quot;</li>
+              <li>הקשה על תמונה — הגדלה, והקשה על &quot;חזרה למוזיאון&quot;</li>
             </>
           ) : (
             <>
-              <li><b className="mz-key">W</b><b className="mz-key">A</b><b className="mz-key">S</b><b className="mz-key">D</b> או החצים — ללכת באולם</li>
-              <li>גרירה עם העכבר — להסתכל מסביב</li>
+              <li><b className="mz-key">W</b><b className="mz-key">A</b><b className="mz-key">S</b><b className="mz-key">D</b> או החצים — ללכת מחדר לחדר</li>
+              <li>לחיצה על הרצפה — ללכת לשם · גרירה — להסתכל מסביב</li>
               <li>לחיצה על תמונה — הגדלה · <b className="mz-key">Enter</b> פותח את המוצג שמולך</li>
             </>
           )}
         </ul>
-        <button type="button" className="mz-btn mz-primary mz-wide" onClick={onEnter} autoFocus>בואו ניכנס לאולם</button>
+        <button type="button" className="mz-btn mz-primary mz-wide" onClick={onEnter} autoFocus>בואו ניכנס</button>
       </div>
     </div>
   );

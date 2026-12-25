@@ -1,40 +1,23 @@
-// museumEngine.js — the 3D hall, the avatar and the controls.
+// museumEngine.js — the visitor, the pictures and the controls. The building itself comes from
+// museumLayout.js (the plan), museumRooms.js (walls, light, furniture) and museumFloor.js (polish).
 // Framework-free; the React page (Museum.jsx) drives it.
 // Built for three@0.160.0.
 import * as THREE from "three";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { buildAvatar } from "@/components/museum/museumAvatar";
+import { planMuseum, canStand, roomAt, WALL_H, DOOR_H, ROOM } from "@/components/museum/museumLayout";
+import { roomMaterials, buildRoom, disposeRoom, frameGeometry, ART_Y } from "@/components/museum/museumRooms";
+import { createPolish } from "@/components/museum/museumFloor";
+import { canvasTex as makeTex, oakFloor, wallCloth, frameShadow, contactShadow, lampGlow } from "@/components/museum/museumTextures";
 
-const HALF_W = 4.2, WALL_H = 4.4, SPACING = 4.6, ART_Y = 1.75, MAXW = 2.3, MAXH = 1.6;
-const SPEED = 3.0, EYE = 1.62, PI = Math.PI;
-const LOAD_R = 16, KEEP_R = 26, MAX_LOADS = 3, MAX_RESIDENT = 20;   // what stands around the visitor is fetched, kept, and budgeted
+const SPEED = 2.7, EYE = 1.62, PI = Math.PI, BODY = 0.5;
+const LOAD_R = 24, KEEP_R = 32, MAX_LOADS = 3;   // what stands around the visitor is fetched, kept, and budgeted
 const TEX_MAX = 1024;   // a photo is never held bigger than this: a wall cannot show more, and the graphics memory stays small
-
-// The look was tuned with hex values read as linear light; keep that look on modern three.
-const lin = hex => new THREE.Color().setRGB(((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255, THREE.LinearSRGBColorSpace);
-
-/** A generated abstract painting, used while the museum is still empty. */
-export function samplePainting(seed) {
-  const pal = [["#e9dcc4", "#b8452f", "#203a4b", "#d9a441", "#1c1b19"], ["#1f2f3a", "#e7d3ae", "#c0623f", "#6f8f7c", "#f2efe6"], ["#efe4cf", "#2c4b6b", "#c9a465", "#8e3b2e", "#151515"]][seed % 3];
-  const ar = [1.33, 0.8, 1.0, 1.5, 0.75, 1.2][seed % 6];
-  const W = 640, H = Math.round(640 / ar);
-  const c = document.createElement("canvas"); c.width = W; c.height = H;
-  const g = c.getContext("2d");
-  let s = seed * 9301 + 49297; const rnd = () => (s = (s * 9301 + 49297) % 233280) / 233280;
-  g.fillStyle = pal[0]; g.fillRect(0, 0, W, H);
-  for (let i = 0; i < 7; i++) {
-    g.fillStyle = pal[1 + Math.floor(rnd() * 4)]; g.globalAlpha = 0.85;
-    const t = rnd();
-    if (t < 0.4) { g.beginPath(); g.arc(rnd() * W, rnd() * H, 40 + rnd() * W * 0.28, 0, PI * 2); g.fill(); }
-    else if (t < 0.75) g.fillRect(rnd() * W * 0.8, rnd() * H * 0.8, 40 + rnd() * W * 0.5, 14 + rnd() * H * 0.35);
-    else { g.beginPath(); g.moveTo(rnd() * W, rnd() * H); g.lineTo(rnd() * W, rnd() * H); g.lineTo(rnd() * W, rnd() * H); g.closePath(); g.fill(); }
-  }
-  g.globalAlpha = 1;
-  return c;
-}
+const SIGHT = 34;       // rooms further than this are not drawn; the dark between them hides it
 
 /**
  * createMuseum(canvas, opts) — canvas must sit inside a positioned element that it fills.
- * opts: { onOpen(item), onNear(item|null), title, dedication }
+ * opts: { onOpen(item), onNear(item|null), onError(text), title, dedication }
  * items passed to setExhibits: { id, url?, canvas?, kind: "image"|"video"|"sample", title, sub }
  */
 export function createMuseum(canvas, opts = {}) {
@@ -43,75 +26,52 @@ export function createMuseum(canvas, opts = {}) {
   const onError = opts.onError || (() => {});
   const host = canvas.parentElement;
   const coarse = matchMedia("(pointer:coarse)").matches;
+  const MAX_RESIDENT = coarse ? 26 : 40;   // how many photos are held in the graphics memory at once
   const reduceMotion = matchMedia("(prefers-reduced-motion:reduce)").matches;
 
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true }); // throws without WebGL; caller handles it
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, coarse ? 1.6 : 2));   // a phone pays for every extra pixel
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" }); // throws without WebGL; caller handles it
+  let pixelRatio = Math.min(window.devicePixelRatio || 1, coarse ? 1.6 : 2);   // a phone pays for every extra pixel
+  renderer.setPixelRatio(pixelRatio);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  const maxAniso = Math.min(4, renderer.capabilities.getMaxAnisotropy());   // more than this costs without showing
+  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
+  const maxAniso = Math.min(coarse ? 4 : 8, renderer.capabilities.getMaxAnisotropy());
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x121412);
-  scene.fog = new THREE.Fog(0x121412, 14, 38);
-  const camera = new THREE.PerspectiveCamera(62, 1, 0.05, 80);
-  scene.add(new THREE.HemisphereLight(lin(0xfff0d8), lin(0x2a2219), 1.05 * PI));
-  scene.add(new THREE.AmbientLight(0xffffff, 0.18 * PI));
+  const DARK = 0x0d0c0b;
+  scene.background = new THREE.Color(DARK);
+  scene.fog = new THREE.Fog(DARK, 20, SIGHT);
+  const camera = new THREE.PerspectiveCamera(62, 1, 0.05, 60);
+  let envTarget = null;
+  function buildEnvironment() {   // what metal and varnish reflect
+    const pm = new THREE.PMREMGenerator(renderer), room = new RoomEnvironment(renderer);
+    envTarget?.dispose(); envTarget = pm.fromScene(room, 0.04); scene.environment = envTarget.texture;
+    room.dispose(); pm.dispose();
+  }
+  buildEnvironment();
+  const polish = createPolish(renderer);
+  const mirrorScale = coarse ? 0.3 : 0.5;
 
   let W = 1, H = 1;
   function resize() {
     W = host.clientWidth || window.innerWidth; H = host.clientHeight || window.innerHeight;
-    renderer.setSize(W, H, false);
-    camera.aspect = W / H; camera.fov = W < H ? 80 : 62; camera.updateProjectionMatrix();
+    renderer.setSize(W, H, false); polish.setSize(W * mirrorScale, H * mirrorScale);
+    camera.aspect = W / H; camera.fov = W < H ? 78 : 60; camera.updateProjectionMatrix();
     if (joy.id === null) restJoy();
   }
   const ro = new ResizeObserver(resize);
 
   /* ---------- textures ---------- */
-  function canvasTex(w, h, draw, repeat) {
-    const c = document.createElement("canvas"); c.width = w; c.height = h;
-    draw(c.getContext("2d"), w, h);
-    const t = new THREE.CanvasTexture(c);
-    t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = maxAniso;
-    if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    return t;
-  }
-  const floorTex = canvasTex(512, 512, (g, w, h) => {
-    const rows = 8, pw = h / rows;
-    for (let r = 0; r < rows; r++) {
-      let x = (r % 2) * -128;
-      while (x < w) {
-        const len = 180 + Math.random() * 140;
-        g.fillStyle = `hsl(28,${34 + Math.random() * 8}%,${30 + Math.random() * 10}%)`;
-        g.fillRect(x, r * pw, len, pw);
-        g.globalAlpha = 0.08; g.fillStyle = "#000";
-        for (let i = 0; i < 6; i++) g.fillRect(x, r * pw + Math.random() * pw, len, 1);
-        g.globalAlpha = 1;
-        g.fillStyle = "rgba(0,0,0,.45)"; g.fillRect(x, r * pw, 2, pw);
-        x += len;
-      }
-      g.fillStyle = "rgba(0,0,0,.5)"; g.fillRect(0, r * pw, w, 2);
-    }
-  }, true);
-  const wallTex = canvasTex(4, 256, (g, w, h) => {
-    const gr = g.createLinearGradient(0, 0, 0, h);
-    gr.addColorStop(0, "#9aa39d"); gr.addColorStop(1, "#ffffff");
-    g.fillStyle = gr; g.fillRect(0, 0, w, h);
-  });
-  const rugTex = canvasTex(128, 128, (g, w, h) => {
-    g.fillStyle = "#6a3027"; g.fillRect(0, 0, w, h);
-    g.fillStyle = "#c9a465"; g.fillRect(8, 0, 3, h); g.fillRect(w - 11, 0, 3, h);
-    g.fillStyle = "#4a1f19"; g.fillRect(16, 0, 2, h); g.fillRect(w - 18, 0, 2, h);
-  }, true);
-  const poolTex = canvasTex(256, 256, (g, w, h) => {
-    const gr = g.createRadialGradient(w / 2, h * 0.42, 0, w / 2, h * 0.5, w * 0.5);
-    gr.addColorStop(0, "rgba(255,226,170,.55)"); gr.addColorStop(0.55, "rgba(255,214,150,.16)"); gr.addColorStop(1, "rgba(255,214,150,0)");
-    g.fillStyle = gr; g.fillRect(0, 0, w, h);
-  });
-  const shadowTex = canvasTex(128, 128, (g, w, h) => {
-    const gr = g.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
-    gr.addColorStop(0, "rgba(0,0,0,.55)"); gr.addColorStop(1, "rgba(0,0,0,0)");
-    g.fillStyle = gr; g.fillRect(0, 0, w, h);
-  });
-  const shared = [floorTex, wallTex, rugTex, poolTex, shadowTex];
+  const canvasTex = (w, h, draw) => makeTex(w, h, draw, { aniso: maxAniso });
+  const shadowTex = contactShadow(), haloTex = frameShadow();
+  const mats = roomMaterials({ wallTex: wallCloth(maxAniso), floorTex: oakFloor(maxAniso), glowTex: lampGlow(), polish: polish.polish });
+  const std = o => new THREE.MeshStandardMaterial(o);
+  // The frames, their mats and the shadows behind them are shared: only the photo itself is per picture.
+  const art = {
+    gilt: std({ color: 0xc79a52, roughness: 0.36, metalness: 0.9, envMapIntensity: 1.15, flatShading: true }),
+    walnut: std({ color: 0x3b2417, roughness: 0.4, metalness: 0.05, envMapIntensity: 0.9, flatShading: true }),
+    paper: new THREE.MeshBasicMaterial({ color: 0xece6da, vertexColors: true, toneMapped: false }),
+    shade: new THREE.MeshBasicMaterial({ map: haloTex, transparent: true, depthWrite: false, opacity: 0.85 }),
+  };
+  const keepMats = new Set(Object.values(art)), shared = [shadowTex, haloTex, ...mats.shared];
 
   // Fit Hebrew text into a box: shrink, then wrap to at most `maxLines` lines.
   function fitText(g, text, maxW, size, minSize, weight, family, maxLines) {
@@ -136,11 +96,11 @@ export function createMuseum(canvas, opts = {}) {
       g.fillStyle = "#eee5d4"; g.fillRect(0, 0, w, h);
       g.strokeStyle = "rgba(0,0,0,.15)"; g.lineWidth = 3; g.strokeRect(2, 2, w - 4, h - 4);
       g.direction = "rtl"; g.textAlign = "right"; g.fillStyle = "#1d1a16";
-      const t = fitText(g, item.title || "", w - 52, 40, 26, 700, DISPLAY, 2);
-      let y = t.lines.length === 1 ? 62 : 50;
+      const t = fitText(g, item.title || "", w - 52, 54, 30, 700, DISPLAY, 2);
+      let y = t.lines.length === 1 ? 72 : 58;
       t.lines.forEach(l => { g.fillText(l, w - 26, y); y += t.size * 1.12; });
       g.fillStyle = "#4a4238";
-      const s = fitText(g, item.sub || "", w - 52, 26, 18, 400, UI, 1);
+      const s = fitText(g, item.sub || "", w - 52, 32, 22, 400, UI, 1);
       g.fillText(s.lines[0], w - 26, Math.max(y + 14, 150));
     });
   }
@@ -158,85 +118,49 @@ export function createMuseum(canvas, opts = {}) {
     });
   }
 
-  /* ---------- hall ---------- */
-  const hall = new THREE.Group(); scene.add(hall);
-  let bounds = { zMin: -20, zMax: 6 }, perSide = 0;
+  /* ---------- the building ---------- */
+  let plan = planMuseum(0), planSize = 0;
+  const built = new Map();   // room index -> { group, walls, floor }; rooms are built when first needed
+  let signMesh = null, signText = { title: opts.title || "המוזיאון שלנו", dedication: opts.dedication || "" };
   function disposeTree(obj, keep) {
     obj.traverse(o => {
       if (o.geometry) o.geometry.dispose();
       if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => {
+        if (keepMats.has(m)) return;
         if (m.map && !shared.includes(m.map) && !(keep && keep.has(m.map))) m.map.dispose();
         m.dispose();
       });
     });
   }
-  const slotZ = k => -2.6 - k * SPACING;
-  let signMesh = null, signText = { title: opts.title || "המוזיאון שלנו", dedication: opts.dedication || "" };
+  // The museum's name, lettered on the wall above the first doorway.
   function buildSign() {
-    if (signMesh) { disposeTree(signMesh); hall.remove(signMesh); }
-    const tex = canvasTex(1024, 420, (g, w, _h) => {
-      g.direction = "rtl"; g.textAlign = "center"; g.fillStyle = "#d4b277";
-      // A long museum name is set on two lines instead of being cut off with an ellipsis.
-      const t = fitText(g, signText.title, w - 80, 132, 58, 700, DISPLAY, 2);
-      const two = t.lines.length > 1;
-      let y = two ? 100 : 170;
-      t.lines.forEach(l => { g.fillText(l, w / 2, y); y += t.size * 1.14; });
-      const ruleY = two ? 258 : 222;
-      g.fillRect(w / 2 - 150, ruleY, 300, 3);
-      if (signText.dedication) {
-        g.fillStyle = "#e9dfcf";
-        const d = fitText(g, signText.dedication, w - 120, 48, 30, 600, UI, 1);
-        g.fillText(d.lines[0], w / 2, ruleY + 74);
-      }
+    if (signMesh) { disposeTree(signMesh); scene.remove(signMesh); }
+    const tex = canvasTex(1536, 340, (g, w, h) => {
+      g.direction = "rtl"; g.textAlign = "center"; g.fillStyle = "#f3e6cb"; g.textBaseline = "middle";
+      const ded = signText.dedication, t = fitText(g, signText.title, w - 60, 150, 62, 700, DISPLAY, 2);
+      const block = t.lines.length * t.size * 1.08 + (ded ? 74 : 0);
+      let y = (h - block) / 2 + t.size * 0.54;
+      t.lines.forEach(l => { g.fillText(l, w / 2, y); y += t.size * 1.08; });
+      if (ded) { g.fillStyle = "#d9c49a"; const d = fitText(g, ded, w - 120, 56, 34, 600, UI, 1); g.fillText(d.lines[0], w / 2, y - t.size * 0.54 + 40); }
     });
-    signMesh = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 1.8), new THREE.MeshBasicMaterial({ map: tex, transparent: true }));
-    signMesh.position.set(0, 2.35, bounds.zMin + 0.02); hall.add(signMesh);
+    signMesh = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 4.6 * 340 / 1536), new THREE.MeshBasicMaterial({ map: tex, transparent: true, toneMapped: false }));
+    signMesh.position.set(0, 3.82, -ROOM / 2 + 0.012); scene.add(signMesh);
   }
-  function buildHall(n) {
-    const per = Math.max(4, Math.ceil(n / 2));
-    if (per === perSide) return;
-    perSide = per;
-    disposeTree(hall); hall.clear(); signMesh = null;
-    const zMax = 6, zMin = slotZ(per - 1) - 3.6, len = zMax - zMin, mid = (zMax + zMin) / 2;
-    bounds = { zMin, zMax };
-    const lam = (color, map) => new THREE.MeshLambertMaterial({ color: lin(color), map: map || null });
-    const box = (w, h, d, mat, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); hall.add(m); return m; };
-
-    const ft = floorTex.clone(); ft.needsUpdate = true; ft.repeat.set(HALF_W * 2 / 3, len / 3);
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(HALF_W * 2, len), lam(0xffffff, ft));
-    floor.rotation.x = -PI / 2; floor.position.set(0, 0, mid); hall.add(floor);
-    const rt = rugTex.clone(); rt.needsUpdate = true; rt.repeat.set(1, (len - 3) / 1.2);
-    const rug = new THREE.Mesh(new THREE.PlaneGeometry(2.1, len - 3), lam(0xffffff, rt));
-    rug.rotation.x = -PI / 2; rug.position.set(0, 0.006, mid - 0.5); hall.add(rug);
-
-    const ceil = new THREE.Mesh(new THREE.PlaneGeometry(HALF_W * 2, len), lam(0x0e0f0e));
-    ceil.rotation.x = PI / 2; ceil.position.set(0, WALL_H, mid); hall.add(ceil);
-    const strip = new THREE.MeshBasicMaterial({ color: 0xfff1d6 });
-    box(0.14, 0.04, len - 1, strip, -1.7, WALL_H - 0.03, mid);
-    box(0.14, 0.04, len - 1, strip, 1.7, WALL_H - 0.03, mid);
-
-    const wallMat = lam(0x2d3c34, wallTex), wainMat = lam(0x223029), brassMat = lam(0xb38d52), baseMat = lam(0x161a17);
-    [-1, 1].forEach(s => {
-      const w = new THREE.Mesh(new THREE.PlaneGeometry(len, WALL_H), wallMat);
-      w.rotation.y = -s * PI / 2; w.position.set(s * HALF_W, WALL_H / 2, mid); hall.add(w);
-      box(0.03, 0.95, len, wainMat, s * (HALF_W - 0.015), 0.475, mid);
-      box(0.05, 0.05, len, brassMat, s * (HALF_W - 0.03), 0.97, mid);
-      box(0.04, 0.04, len, brassMat, s * (HALF_W - 0.02), 3.3, mid);
-      box(0.05, 0.12, len, baseMat, s * (HALF_W - 0.025), 0.06, mid);
-    });
-    const end = new THREE.Mesh(new THREE.PlaneGeometry(HALF_W * 2, WALL_H), wallMat);
-    end.position.set(0, WALL_H / 2, zMin); hall.add(end);
-    const ent = new THREE.Mesh(new THREE.PlaneGeometry(HALF_W * 2, WALL_H), wallMat);
-    ent.rotation.y = PI; ent.position.set(0, WALL_H / 2, zMax); hall.add(ent);
-    const door = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 2.7), new THREE.MeshBasicMaterial({ color: 0x0b0c0b }));
-    door.rotation.y = PI; door.position.set(0, 1.35, zMax - 0.01); hall.add(door);
-    const glow = new THREE.Mesh(new THREE.PlaneGeometry(6, 4), new THREE.MeshBasicMaterial({ map: poolTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
-    glow.position.set(0, 2.4, zMin + 0.01); hall.add(glow);
-    buildSign();
+  function clearRooms() { built.forEach(b => { scene.remove(b.group); disposeRoom(b, mats); }); built.clear(); }
+  function showRooms() {
+    let made = 0;
+    for (const r of plan.rooms) {
+      const d = Math.hypot(r.x - camera.position.x, r.z - camera.position.z), on = d < SIGHT;
+      let b = built.get(r.index);
+      if (on && !b && (made < 1 || d < ROOM * 1.6)) { b = buildRoom(r, mats); built.set(r.index, b); scene.add(b.group); made++; }
+      if (b) b.group.visible = on;
+    }
+    items.forEach(it => { if (it.group) it.group.visible = Math.hypot(it.world.x - camera.position.x, it.world.z - camera.position.z) < SIGHT; });
   }
 
   /* ---------- avatar ---------- */
-  let { avatar, shadow, legL, legR, armL, armR } = buildAvatar({ lin, shadowTex });   // rebuilt if the graphics context is lost
+  const plain = hex => new THREE.Color(hex);
+  let { avatar, shadow, legL, legR, armL, armR } = buildAvatar({ lin: plain, shadowTex });   // rebuilt if the graphics context is lost
   scene.add(avatar, shadow);
 
   /* ---------- exhibits ---------- */
@@ -244,35 +168,31 @@ export function createMuseum(canvas, opts = {}) {
   const media = new Map();   // id -> { url, tex, aspect, video, failed }
   let items = [], pickables = [], disposed = false;
 
-  function slot(i) {
-    const left = i % 2 === 0, k = Math.floor(i / 2);
-    return { x: left ? -HALF_W + 0.005 : HALF_W - 0.005, z: slotZ(k), ry: left ? PI / 2 : -PI / 2 };
+  // A plane that is a little brighter at the top, where the spotlight reaches it first.
+  function litPlane(w, h, low) {
+    const g = new THREE.PlaneGeometry(w, h);
+    g.setAttribute("color", new THREE.Float32BufferAttribute([1, 1, 1, 1, 1, 1, low, low, low, low, low, low], 3));
+    return g;
   }
   function buildFrame(it, i) {
     if (it.group) { disposeTree(it.group, mediaTextures()); exGroup.remove(it.group); }
-    const m = media.get(it.id) || {};
-    const g = new THREE.Group();
-    const a = m.aspect || 4 / 3;
-    let w = MAXW, h = MAXW / a;
-    if (h > MAXH) { h = MAXH; w = MAXH * a; }
-    const pool = new THREE.Mesh(new THREE.PlaneGeometry(w + 2.2, h + 2.2), new THREE.MeshBasicMaterial({ map: poolTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
-    pool.position.set(0, 0.35, 0.004); g.add(pool);
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(w + 0.42, h + 0.42, 0.07), new THREE.MeshLambertMaterial({ color: lin(0x1b1916) }));
-    frame.position.z = 0.035; g.add(frame);
-    const lip = new THREE.Mesh(new THREE.BoxGeometry(w + 0.34, h + 0.34, 0.075), new THREE.MeshLambertMaterial({ color: lin(0xb38d52) }));
-    lip.position.z = 0.04; g.add(lip);
-    const mat = new THREE.Mesh(new THREE.PlaneGeometry(w + 0.28, h + 0.28), new THREE.MeshBasicMaterial({ color: lin(0xf3ede2) }));
-    mat.position.z = 0.079; g.add(mat);
-    const art = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: m.tex ? 0xffffff : 0x3a3a36, map: m.tex || null }));
-    art.position.z = 0.081; g.add(art);
-    const plaque = new THREE.Mesh(new THREE.PlaneGeometry(0.44, 0.22), new THREE.MeshBasicMaterial({ map: plaqueTex(it) }));
-    plaque.position.set(w / 2 + 0.55, -0.3, 0.01); g.add(plaque);
-    [art, mat, frame, lip, plaque].forEach(o => { o.userData.item = it; });
-    const s = slot(i);
+    const m = media.get(it.id) || {}, s = plan.slots[i];
+    const g = new THREE.Group(), add = (geo, mat, x, y, z) => { const o = new THREE.Mesh(geo, mat); o.position.set(x, y, z); g.add(o); return o; };
+    const a = m.aspect || 4 / 3, PASS = 0.11;   // the white mount around the photo
+    let w = s.maxW, h = w / a;
+    if (h > s.maxH) { h = s.maxH; w = h * a; }
+    const ow = w + PASS * 2, oh = h + PASS * 2;
+    add(new THREE.PlaneGeometry(ow + 1.0, oh + 1.0), art.shade, 0, -0.13, 0.006);
+    const frame = add(frameGeometry(ow, oh), s.room % 2 ? art.walnut : art.gilt, 0, 0, 0);
+    const paper = add(litPlane(ow, oh, 0.84), art.paper, 0, 0, 0.034);
+    const photo = add(litPlane(w, h, 0.9), new THREE.MeshBasicMaterial({ color: m.tex ? 0xffffff : 0x3a3a36, map: m.tex || null, vertexColors: true, toneMapped: false }), 0, 0, 0.037);
+    const plaque = add(new THREE.PlaneGeometry(0.42, 0.21), new THREE.MeshBasicMaterial({ map: plaqueTex(it), color: 0xe6e6e6, toneMapped: false }), ow / 2 + 0.18 + 0.34, -0.34, 0.012);
+    const edge = add(new THREE.BoxGeometry(0.43, 0.22, 0.01), mats.trim, plaque.position.x, -0.34, 0.006);
+    [photo, paper, frame, plaque, edge].forEach(o => { o.userData.item = it; });
     g.position.set(s.x, ART_Y, s.z); g.rotation.y = s.ry;
     exGroup.add(g);
-    it.group = g; it.index = i;
-    it.world = new THREE.Vector3(s.x + (s.x < 0 ? 1 : -1) * 0.1, 0, s.z);
+    it.group = g; it.index = i; it.slot = s;
+    it.world = new THREE.Vector3(s.x + s.n[0] * 0.1, 0, s.z + s.n[1] * 0.1);
   }
   function mediaTextures() { const s = new Set(); media.forEach(m => m.tex && s.add(m.tex)); return s; }
   function refreshPickables() {
@@ -287,28 +207,21 @@ export function createMuseum(canvas, opts = {}) {
   }
 
   // Only what stands around the visitor is fetched, and only so much of it is held at once. What is
-  // left far behind — or past the memory budget — is released again, so a hall with dozens of
-  // full-resolution photos still walks smoothly.
+  // left far behind, or past the memory budget, is released again, so a museum with dozens of photos
+  // still walks smoothly. The budget has some slack, so two photos never keep pushing each other out.
   function manageMedia() {
     if (disposed) return;
-    const live = [], queued = [];
-    for (const it of items) {
-      if (!it.world) continue;
-      const d = Math.hypot(it.world.x - pos.x, it.world.z - pos.z);
-      if (media.has(it.id)) { if (it.kind !== "sample") live.push({ it, d }); }
-      else if (it.kind === "sample" || d < LOAD_R) queued.push({ it, d });
-    }
-    live.sort((a, b) => a.d - b.d);   // nearest first: the exhibits right by the visitor are the ones that stay
+    const near = items.filter(it => it.world && it.kind !== "sample")
+      .map(it => ({ it, d: Math.hypot(it.world.x - pos.x, it.world.z - pos.z) })).sort((a, b) => a.d - b.d);
+    items.forEach(it => { if (it.kind === "sample" && !media.has(it.id)) loadMedia(it); });
     let dropped = false;
-    live.forEach((l, i) => {
-      if (l.d > KEEP_R || live.length - i > MAX_RESIDENT) { dropMedia(l.it.id); buildFrame(l.it, l.it.index); dropped = true; }
+    near.forEach((n, i) => {
+      if (media.has(n.it.id) && (n.d > KEEP_R || i >= MAX_RESIDENT + 6)) { dropMedia(n.it.id); buildFrame(n.it, n.it.index); dropped = true; }
     });
     if (dropped) refreshPickables();
-    if (inflight >= MAX_LOADS) return;
-    queued.sort((a, b) => a.d - b.d);
-    for (const q of queued) {
-      if (inflight >= MAX_LOADS) break;
-      loadMedia(q.it);
+    for (const n of near.slice(0, MAX_RESIDENT)) {
+      if (inflight >= MAX_LOADS || n.d > LOAD_R) break;
+      if (!media.has(n.it.id)) loadMedia(n.it);
     }
   }
   function fail(id, kind) {
@@ -390,38 +303,38 @@ export function createMuseum(canvas, opts = {}) {
     const before = items;
     const keepTex = mediaTextures();
     const next = list.map(x => ({ ...x }));
-    // An exhibit that did not change keeps the frame it already hangs in: a new photo, or a new
-    // caption, only rebuilds what actually changed instead of every wall in the hall.
+    const replanned = next.length !== planSize;
+    if (replanned) { planSize = next.length; plan = planMuseum(planSize); clearRooms(); }
+    // An exhibit that did not change, on a plan that did not change, keeps the frame it hangs in.
     next.forEach((n, i) => {
       const b = before[i];
-      if (b && b.id === n.id && b.url === n.url && b.kind === n.kind && b.title === n.title && b.sub === n.sub) {
-        n.group = b.group; n.index = i; n.world = b.world;
+      if (!replanned && b && b.id === n.id && b.url === n.url && b.kind === n.kind && b.title === n.title && b.sub === n.sub) {
+        n.group = b.group; n.index = i; n.world = b.world; n.slot = b.slot;
+        n.group.traverse(o => { if (o.userData.item) o.userData.item = n; });
       } else if (b?.group) { disposeTree(b.group, keepTex); exGroup.remove(b.group); }
     });
     before.slice(next.length).forEach(b => { if (b.group) { disposeTree(b.group, keepTex); exGroup.remove(b.group); } });
     const ids = new Set(next.map(x => x.id));
     [...media.keys()].forEach(id => { if (!ids.has(id)) dropMedia(id); });
     items = next;
-    buildHall(items.length);
     items.forEach((it, i) => { if (!it.group) buildFrame(it, i); });
-    refreshPickables(); clampPos(); lastNear = undefined;
+    if (!canStand(plan, pos.x, pos.z, BODY)) pos.set(0, 0, START_Z);   // the room the visitor stood in is gone
+    goal = null; refreshPickables(); lastNear = undefined;
     manageMedia();
   }
 
   // If the browser drops the graphics memory out from under the canvas, the page is told, and once
-  // the context is back the hall, the frames and the visitor are built again from scratch.
-  function onContextLost(e) { e.preventDefault(); onError("נגמר הזיכרון הגרפי של הדפדפן. בונים את האולם מחדש…"); }
-  function onContextRestored() { resetScene(); }
-  function resetScene() {
+  // the context is back the rooms, the frames and the visitor are built again from scratch.
+  function onContextLost(e) { e.preventDefault(); onError("נגמר הזיכרון הגרפי של הדפדפן. בונים את המוזיאון מחדש…"); }
+  function onContextRestored() {
     if (disposed) return;
     [...media.keys()].forEach(dropMedia);
     shared.forEach(t => { t.needsUpdate = true; });
     disposeTree(avatar); disposeTree(shadow);
     scene.remove(avatar, shadow);
-    ({ avatar, shadow, legL, legR, armL, armR } = buildAvatar({ lin, shadowTex }));
+    ({ avatar, shadow, legL, legR, armL, armR } = buildAvatar({ lin: plain, shadowTex }));
     scene.add(avatar, shadow);
-    perSide = -1;   // forces the hall — and with it every frame — to be built again
-    buildHall(items.length);
+    buildEnvironment(); clearRooms(); buildSign();
     items.forEach((it, i) => buildFrame(it, i));
     refreshPickables();
     manageMedia();
@@ -430,8 +343,10 @@ export function createMuseum(canvas, opts = {}) {
   canvas.addEventListener("webglcontextrestored", onContextRestored);
 
   /* ---------- controls ---------- */
-  const pos = new THREE.Vector3(0, 0, 1.0);
-  let yaw = 0, pitch = 0, facing = 0, firstPerson = false, walkPhase = 0, moveAmt = 0, paused = false;
+  const START_Z = 3.6;
+  const pos = new THREE.Vector3(0, 0, START_Z), vel = new THREE.Vector3();
+  let goal = null, goalStuck = 0;   // where a tap on the floor sent the visitor
+  let yaw = 0, pitch = 0, facing = 0, firstPerson = true, walkPhase = 0, moveAmt = 0, paused = false;
   const keys = new Set();
   const joy = { id: null, ox: 0, oy: 0, x: 0, y: 0, t: 0, moved: false };
   const look = { id: null, lx: 0, ly: 0, sx: 0, sy: 0, t: 0, moved: false };
@@ -444,9 +359,12 @@ export function createMuseum(canvas, opts = {}) {
     joyBase.hidden = false; joyBase.style.left = "90px"; joyBase.style.top = Math.max(120, H - 210) + "px";
     knob.style.transform = ""; joyBase.style.opacity = ".55";
   }
-  function clampPos() {
-    pos.x = Math.max(-HALF_W + 0.5, Math.min(HALF_W - 0.5, pos.x));
-    pos.z = Math.max(bounds.zMin + 0.5, Math.min(bounds.zMax - 0.5, pos.z));
+  // Slides along a wall instead of stopping at it.
+  function step(dx, dz) {
+    if (canStand(plan, pos.x + dx, pos.z + dz, BODY)) { pos.x += dx; pos.z += dz; return true; }
+    if (canStand(plan, pos.x + dx, pos.z, BODY)) { pos.x += dx; return Math.abs(dx) > Math.abs(dz) * 0.2; }
+    if (canStand(plan, pos.x, pos.z + dz, BODY)) { pos.z += dz; return Math.abs(dz) > Math.abs(dx) * 0.2; }
+    return false;
   }
   const local = e => { const r = canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
   function onDown(e) {
@@ -508,73 +426,102 @@ export function createMuseum(canvas, opts = {}) {
   window.addEventListener("keyup", onKeyUp);
   window.addEventListener("blur", onBlur);
 
-  const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+  const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), spot = new THREE.Vector3();
   function pickAt(x, y) {
     ndc.set((x / W) * 2 - 1, -(y / H) * 2 + 1);
-    ray.setFromCamera(ndc, camera);
+    camera.updateMatrixWorld(); ray.setFromCamera(ndc, camera);
+    const wall = ray.intersectObjects([...built.values()].filter(b => b.group.visible).flatMap(b => b.walls), false)[0];
+    const reach = wall ? wall.distance : 22;
     const hit = ray.intersectObjects(pickables, false)[0];
-    if (hit && hit.distance < 22) onOpen(hit.object.userData.item);
+    if (hit && hit.distance < reach) { goal = null; onOpen(hit.object.userData.item); return; }
+    if (ray.ray.intersectPlane(ground, spot) && spot.distanceTo(camera.position) < Math.min(reach + 0.1, 14)) { goal = spot.clone(); goalStuck = 0; }
   }
   function walkTo(id) {
-    const it = items.find(x => x.id === id); if (!it || !it.world) return;
-    const left = it.world.x < 0;
-    pos.set(left ? -HALF_W + 2.6 : HALF_W - 2.6, 0, it.world.z);
-    yaw = left ? PI / 2 : -PI / 2; facing = yaw; pitch = 0; clampPos();
+    const it = items.find(x => x.id === id); if (!it || !it.slot) return;
+    const s = it.slot;
+    for (const d of [3.4, 3, 2.6, 2.2, 1.7]) {
+      if (canStand(plan, s.x + s.n[0] * d, s.z + s.n[1] * d, BODY)) { pos.set(s.x + s.n[0] * d, 0, s.z + s.n[1] * d); break; }
+    }
+    yaw = s.ry; facing = yaw; pitch = 0; goal = null; vel.set(0, 0, 0);
+    manageMedia();
   }
   function kickVideos() { media.forEach(m => { if (m.video && m.video.paused && m.near) m.video.play().catch(() => {}); }); }
 
   /* ---------- loop ---------- */
   const clock = new THREE.Clock();
   const fwd = new THREE.Vector3(), right = new THREE.Vector3(), mv = new THREE.Vector3(), tgt = new THREE.Vector3();
-  let raf = 0, videoTick = 0, mediaTick = 0, nearItem = null, lastNear;
+  let raf = 0, videoTick = 0, mediaTick = 0, nearItem = null, lastNear, slow = 0, frames = 0;
   const angLerp = (a, b, t) => a + ((((b - a + PI) % (PI * 2)) + PI * 2) % (PI * 2) - PI) * t;
+
+  // A device that cannot keep up gives up the floor's reflection first, and then some sharpness.
+  function watchSpeed(ms) {
+    if (document.hidden || paused) { frames = slow = 0; return; }
+    if (++frames < 40) return;   // the first frames load textures and say nothing about the device
+    slow = ms > 30 ? slow + 1 : Math.max(0, slow - 1);
+    if (slow < 45) return;
+    slow = 0; frames = 0;
+    if (polish.on) polish.setOn(false);
+    else if (pixelRatio > 1) { pixelRatio = Math.max(1, pixelRatio - 0.4); renderer.setPixelRatio(pixelRatio); resize(); }
+  }
   function frame() {
     raf = requestAnimationFrame(frame);
-    const dt = Math.min(clock.getDelta(), 0.05);
-    fwd.set(-Math.sin(yaw), 0, -Math.cos(yaw));
-    right.set(Math.cos(yaw), 0, -Math.sin(yaw));
+    const raw = clock.getDelta(), dt = Math.min(raw, 0.05);
+    watchSpeed(raw * 1000);
     let f = 0, s = 0;
     if (!paused) {
       if (keys.has("KeyW") || keys.has("ArrowUp")) f += 1;
       if (keys.has("KeyS") || keys.has("ArrowDown")) f -= 1;
       if (keys.has("KeyD")) s += 1;
       if (keys.has("KeyA")) s -= 1;
-      if (keys.has("ArrowLeft")) yaw += 1.9 * dt;
-      if (keys.has("ArrowRight")) yaw -= 1.9 * dt;
+      if (keys.has("ArrowLeft")) yaw += 1.7 * dt;
+      if (keys.has("ArrowRight")) yaw -= 1.7 * dt;
       f += -joy.y; s += joy.x;
     }
+    fwd.set(-Math.sin(yaw), 0, -Math.cos(yaw));
+    right.set(Math.cos(yaw), 0, -Math.sin(yaw));
     mv.copy(fwd).multiplyScalar(f).addScaledVector(right, s);
-    const mag = Math.min(1, mv.length());
-    if (mag > 0.05) {
-      mv.normalize(); pos.addScaledVector(mv, SPEED * mag * dt); clampPos();
-      facing = angLerp(facing, Math.atan2(-mv.x, -mv.z), Math.min(1, dt * 10));
+    if (mv.length() > 0.05) goal = null;
+    else if (goal && !paused) {
+      mv.set(goal.x - pos.x, 0, goal.z - pos.z);
+      const d = mv.length(); if (d < 0.15 || goalStuck > 0.4) { goal = null; mv.set(0, 0, 0); } else mv.multiplyScalar(Math.min(1, d / 0.7) / d);
+    }
+    if (mv.length() > 1) mv.normalize();
+    vel.lerp(mv, Math.min(1, dt * 9));   // a person does not start or stop at once
+    const mag = vel.length();
+    if (mag > 0.02) {
+      const ok = step(vel.x * SPEED * dt, vel.z * SPEED * dt);
+      goalStuck = ok ? 0 : goalStuck + dt;
+      facing = angLerp(facing, Math.atan2(-vel.x, -vel.z), Math.min(1, dt * 10));
     } else if (firstPerson) facing = yaw;
-    moveAmt += ((mag > 0.05 ? mag : 0) - moveAmt) * Math.min(1, dt * 8);
-    walkPhase += dt * 9 * moveAmt;
+    moveAmt = mag > 0.02 ? mag : 0;
+    walkPhase += dt * 8 * moveAmt;
     const sw = Math.sin(walkPhase) * 0.6 * moveAmt * (reduceMotion ? 0.4 : 1);
     legL.rotation.x = sw; legR.rotation.x = -sw; armL.rotation.x = -sw * 0.8; armR.rotation.x = sw * 0.8;
     avatar.position.set(pos.x, Math.abs(Math.sin(walkPhase)) * 0.04 * moveAmt, pos.z);
     avatar.rotation.y = facing; avatar.visible = !firstPerson;
-    shadow.position.set(pos.x, 0.012, pos.z);
+    shadow.position.set(pos.x, 0.012, pos.z); shadow.visible = !firstPerson;
 
     if (firstPerson) {
-      camera.position.set(pos.x, EYE, pos.z);
-      tgt.set(pos.x + fwd.x, EYE + Math.tan(pitch), pos.z + fwd.z);
+      const bob = reduceMotion ? 0 : Math.sin(walkPhase * 2) * 0.014 * moveAmt;
+      camera.position.set(pos.x, EYE + bob, pos.z);
+      tgt.set(pos.x + fwd.x, EYE + bob + Math.tan(pitch), pos.z + fwd.z);
     } else {
-      const elev = Math.max(0.06, Math.min(0.95, 0.22 - pitch * 0.8)), dist = W < H ? 4.6 : 3.4;
-      camera.position.set(pos.x - fwd.x * dist * Math.cos(elev), 1.45 + dist * Math.sin(elev), pos.z - fwd.z * dist * Math.cos(elev));
-      camera.position.x = Math.max(-HALF_W + 0.25, Math.min(HALF_W - 0.25, camera.position.x));
-      camera.position.z = Math.max(bounds.zMin + 0.25, Math.min(bounds.zMax - 0.25, camera.position.z));
-      camera.position.y = Math.min(WALL_H - 0.2, camera.position.y);
-      tgt.set(pos.x + fwd.x * 3, 1.75, pos.z + fwd.z * 3);
+      const elev = Math.max(0.06, Math.min(0.95, 0.2 - pitch * 0.8)), want = W < H ? 4 : 3.2;
+      let dist = 0.5;   // the camera backs away only as far as the walls allow
+      while (dist < want && canStand(plan, pos.x - fwd.x * (dist + 0.1) * Math.cos(elev), pos.z - fwd.z * (dist + 0.1) * Math.cos(elev), 0.25, false)) dist += 0.1;
+      camera.position.set(pos.x - fwd.x * dist * Math.cos(elev), 1.5 + dist * Math.sin(elev), pos.z - fwd.z * dist * Math.cos(elev));
+      const inRoom = plan.rooms.some(r => Math.abs(camera.position.x - r.x) < ROOM / 2 && Math.abs(camera.position.z - r.z) < ROOM / 2);
+      camera.position.y = Math.min(inRoom ? WALL_H - 0.35 : DOOR_H - 0.25, camera.position.y);
+      tgt.set(pos.x + fwd.x * 3, 1.65, pos.z + fwd.z * 3);
     }
     camera.lookAt(tgt);
 
+    const here = roomAt(plan, pos.x, pos.z);
     let best = null, bd = 5.2;
     for (const it of items) {
-      if (!it.world) continue;
+      if (!it.world || it.slot.room !== here) continue;
       const dx = it.world.x - pos.x, dz = it.world.z - pos.z, d = Math.hypot(dx, dz);
-      if (d < bd && (dx * fwd.x + dz * fwd.z) / d > 0.25) { bd = d; best = it; }
+      if (d < bd && (dx * fwd.x + dz * fwd.z) / d > 0.75) { bd = d; best = it; }
     }
     nearItem = best;
     if (best !== lastNear) { lastNear = best; onNear(best); }
@@ -592,18 +539,21 @@ export function createMuseum(canvas, opts = {}) {
         else if (!m.near && !m.video.paused) m.video.pause();
       });
     }
+    showRooms();
+    if (polish.on) polish.render(scene, camera, [...built.values()].map(b => b.floor));
     renderer.render(scene, camera);
   }
 
-  buildHall(0);
+  buildSign();
   ro.observe(host); resize();
   frame();
 
   return {
     setExhibits,
     walkTo,
+    toEntrance() { pos.set(0, 0, START_Z); yaw = pitch = facing = 0; goal = null; vel.set(0, 0, 0); },
     setFirstPerson(v) { firstPerson = !!v; },
-    setPaused(v) { paused = !!v; if (paused) { keys.clear(); joy.id = null; joy.x = joy.y = 0; look.id = null; restJoy(); } },
+    setPaused(v) { paused = !!v; if (paused) { keys.clear(); goal = null; joy.id = null; joy.x = joy.y = 0; look.id = null; restJoy(); } },
     setSign(title, dedication) { signText = { title: title || "המוזיאון שלנו", dedication: dedication || "" }; buildSign(); },
     dispose() {
       disposed = true; cancelAnimationFrame(raf); ro.disconnect();
@@ -612,7 +562,9 @@ export function createMuseum(canvas, opts = {}) {
       canvas.removeEventListener("webglcontextlost", onContextLost); canvas.removeEventListener("webglcontextrestored", onContextRestored);
       window.removeEventListener("keydown", onKeyDown); window.removeEventListener("keyup", onKeyUp); window.removeEventListener("blur", onBlur);
       [...media.keys()].forEach(dropMedia);
-      disposeTree(scene); shared.forEach(t => t.dispose());
+      clearRooms(); disposeTree(scene); shared.forEach(t => t.dispose()); keepMats.forEach(m => m.dispose());
+      Object.values(mats).forEach(m => m.isMaterial && m.dispose());
+      polish.dispose(); envTarget?.dispose();
       renderer.dispose(); joyBase.remove();
     },
   };
