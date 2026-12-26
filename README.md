@@ -4,7 +4,7 @@
 
 מוזיאון שמסתובבים בו: עוברים מחדר לחדר, והתמונות שלך תלויות על הקירות, כל אחת תחת זרקור משלה. אפשר לארוז את הכול לקובץ אחד ולתת במתנה.
 
-**דמו חי:** https://yoavlevenberg.github.io/virtual-gallery-3d/ · התשובה לשאלת הכניסה: `demo`
+**דמו חי:** https://yoavlevenberg.github.io/virtual-gallery-3d/
 
 ![חדר במוזיאון](docs/screenshots/02-hall.png)
 
@@ -20,7 +20,7 @@
 
 | כניסה | הגדלה | טלפון |
 |---|---|---|
-| ![מסך הכניסה](docs/screenshots/01-lock.png) | ![תמונה מוגדלת](docs/screenshots/03-enlarged.png) | ![תצוגה בטלפון](docs/screenshots/04-mobile.jpg) |
+| ![מסך הכניסה](docs/screenshots/01-entrance.png) | ![תמונה מוגדלת](docs/screenshots/03-enlarged.png) | ![תצוגה בטלפון](docs/screenshots/04-mobile.jpg) |
 
 ## על הדמו
 

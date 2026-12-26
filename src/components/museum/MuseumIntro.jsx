@@ -2,13 +2,16 @@
 // and how to walk around. It covers the rooms until the visitor presses the button.
 import React from "react";
 
-export default function MuseumIntro({ title, dedication, count, coarse, onEnter }) {
+export default function MuseumIntro({ title, dedication, count, coarse, isGift, onEnter, children }) {
   return (
     <div className="mz-intro" dir="rtl" role="dialog" aria-modal="true" aria-labelledby="mz-intro-title">
       <div className="mz-intro-card">
         <p className="mz-eyebrow">הכניסה לתערוכה</p>
         <h1 id="mz-intro-title">{title || "המוזיאון שלנו"}</h1>
         {dedication ? <p className="mz-intro-ded">{dedication}</p> : null}
+        <p className="mz-intro-what">{isGift
+          ? "הכינו לך מוזיאון. נכנסים, מסתובבים בין החדרים ומסתכלים על התמונות."
+          : "מוזיאון שמסתובבים בו. תולים בו תמונות שלך, כותבים הקדשה על הקיר, ושולחים אותו במתנה."}</p>
         <p className="mz-intro-count">{count
           ? `${count} ${count === 1 ? "מוצג תלוי" : "מוצגים תלויים"} על הקירות`
           : "הקירות עוד ריקים ומחכים למוצגים הראשונים"}</p>
@@ -28,6 +31,7 @@ export default function MuseumIntro({ title, dedication, count, coarse, onEnter 
           )}
         </ul>
         <button type="button" className="mz-btn mz-primary mz-wide" onClick={onEnter} autoFocus>בואו ניכנס</button>
+        {children}
       </div>
     </div>
   );

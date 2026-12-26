@@ -50,18 +50,19 @@ export const seedExhibits = () => Array.from({ length: SEED_COUNT }, (_, i) => (
   seeded: true,
 }));
 
-export const DEFAULT_QUESTION = "הסיסמה לדמו היא demo. מה הסיסמה?";
-export const DEFAULT_HINT = "כתבו: demo";
-export const DEFAULT_ANSWER_HASH = "2818d39a1475a9e6e722851d957c298cc4be0c2ecb7e92a2407ad165226a572a";
+// Until December 2026 the demo opened with this question, and its answer was "demo".
+// Kept only so that visitors who saved settings back then are handled correctly.
+export const OLD_QUESTION = "הסיסמה לדמו היא demo. מה הסיסמה?";
+export const OLD_HINT = "כתבו: demo";
+export const OLD_ANSWER_HASH = "2818d39a1475a9e6e722851d957c298cc4be0c2ecb7e92a2407ad165226a572a";
 
-// The lock is kept on purpose, with a public answer, so the gate stays part of the demo.
-// answer_hash = SHA-256("museum-lock-v1:" + normalize("demo")), same scheme as Museum.jsx.
+// The door is open by default. An owner can lock it with a question in the settings.
 export const seedSettings = () => ({
   id: "demo-settings",
   title: "מוזיאון הדמו",
   dedication: "תערוכת דמו",
-  question: DEFAULT_QUESTION,
-  hint: DEFAULT_HINT,
-  answer_hash: DEFAULT_ANSWER_HASH,
+  question: "",
+  hint: "",
+  answer_hash: "",
   created_date: new Date(Date.UTC(2024, 0, 1)).toISOString(),
 });

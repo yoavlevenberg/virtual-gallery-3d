@@ -8,7 +8,6 @@ import MuseumIntro from "@/components/museum/MuseumIntro";
 import GiftPanel from "@/components/museum/GiftPanel";
 import { embeddedGift, parseGift } from "@/lib/gift";
 import { sha256Hex } from "@/lib/sha256";
-import { DEFAULT_ANSWER_HASH } from "@/data/seed";
 
 const SALT = "museum-lock-v1:";
 const UNLOCK_KEY = "mz-unlocked";
@@ -60,7 +59,7 @@ const Icon = {
   plus: <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2"><path d="M10 4v12M4 10h12" /></svg>,
   eye: <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="M2 10s3-5.5 8-5.5S18 10 18 10s-3 5.5-8 5.5S2 10 2 10z" /><circle cx="10" cy="10" r="2.6" /></svg>,
   full: <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M3 7V3h4M17 7V3h-4M3 13v4h4M17 13v4h-4" /></svg>,
-  gear: <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7"><circle cx="10" cy="10" r="2.8" /><path d="M10 2.5v2.2M10 15.3v2.2M2.5 10h2.2M15.3 10h2.2M4.7 4.7l1.5 1.5M13.8 13.8l1.5 1.5M4.7 15.3l1.5-1.5M13.8 6.2l1.5-1.5" /></svg>,
+  gear: <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="M3 6h7M14.5 6H17M3 14h2.5M10 14h7" /><circle cx="12.2" cy="6" r="2.2" /><circle cx="7.7" cy="14" r="2.2" /></svg>,
   gift: <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="M3 9.5h14V17H3zM2 6h16v3.5H2zM10 6v11M10 6S9 2.5 6.8 2.8 6 6 10 6zM10 6s1-3.500 3.200-3.200S14 6 10 6z" /></svg>,
   key: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"><circle cx="8" cy="12" r="4.2" /><path d="M12.2 12H21M18 12v3.2M15.5 12v2.4" /></svg>,
   pen: <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="M4 16.2h3.2L16 7.4 12.6 4 3.8 12.8v3.4z" /><path d="M11.4 5.2 14.8 8.6" /></svg>,
@@ -166,7 +165,7 @@ function SettingsPanel({ settings, onClose, onSaved, onPreview, onGift }) {
         <div className="mz-field"><label htmlFor="mz-f-ded">הקדשה (מופיעה על הקיר, מתחת לשם)</label>
           <input id="mz-f-ded" value={dedication} onChange={e => setDedication(e.target.value)} maxLength={60} placeholder="למשל: תערוכת דמו" /></div>
         <fieldset className="mz-fieldset">
-          <legend>המנעול בכניסה</legend>
+          <legend>שאלה בכניסה (לא חובה)</legend>
           <div className="mz-field"><label htmlFor="mz-f-q">שאלה</label>
             <input id="mz-f-q" value={question} onChange={e => setQuestion(e.target.value)} maxLength={120} placeholder="למשל: מה שם המקום שבו נפגשנו?" /></div>
           <div className="mz-field"><label htmlFor="mz-f-a">תשובה{hasLock ? " (השאר ריק כדי לא לשנות)" : ""}</label>
@@ -325,7 +324,7 @@ export default function Museum() {
     if (added.length) {
       pendingWalk.current = added[added.length - 1].id;
       setRows(r => [...r, ...added]);
-      showToast((added.length === 1 ? "התמונה נתלתה על הקיר." : `${added.length} מוצגים נתלו על הקירות.`)
+      if (!showGift || notSaved) showToast((added.length === 1 ? "התמונה נתלתה על הקיר." : `${added.length} מוצגים נתלו על הקירות.`)
         + (notSaved ? " הדפדפן לא הסכים לשמור, אז הם יישארו רק עד הרענון." : ""));
     }
   }
@@ -384,18 +383,15 @@ export default function Museum() {
                   {Icon.plus}<span>{busy || <>הוסף<span className="mz-lbl"> תמונות</span></>}</span>
                 </button>
                 <button type="button" className="mz-btn" onClick={() => setShowGift(true)} disabled={!!busy}>{Icon.gift}<span><span className="mz-lbl">הכנת </span>מתנה</span></button>
-                <button type="button" className="mz-btn mz-icon" onClick={() => setShowSettings(true)} aria-label="הגדרות" title="הגדרות">{Icon.gear}</button>
+                <button type="button" className="mz-btn" onClick={() => setShowSettings(true)}>{Icon.gear}<span>הגדרות</span></button>
               </>
             ) : null}
             <button type="button" className="mz-btn" onClick={() => setFirstPerson(v => !v)} title="החלפת זווית מבט">
-              {Icon.eye}<span className="mz-lbl">{firstPerson ? "מבט מאחור" : "מבט מהעיניים"}</span>
+              {Icon.eye}<span className="mz-lbl">{firstPerson ? "מבט מאחור" : "מבט מהעיניים"}</span><span className="mz-short">{firstPerson ? "עם דמות" : "בלי דמות"}</span>
             </button>
-            {canFs ? <button type="button" className="mz-btn mz-icon" onClick={toggleFs} aria-label="מסך מלא" title="מסך מלא">{Icon.full}</button> : null}
+            {canFs ? <button type="button" className="mz-btn" onClick={toggleFs}>{Icon.full}<span>מסך מלא</span></button> : null}
           </div>
         </header>
-        {admin && !settings?.answer_hash ? (
-          <button type="button" className="mz-banner" onClick={() => setShowSettings(true)}>המנעול בכניסה עוד לא מוגדר. לחץ כאן כדי להגדיר שאלה ותשובה.</button>
-        ) : null}
         <div className="mz-bottom">
           {near ? <button type="button" className="mz-btn mz-near" onClick={() => setLb(near)}>להגדלה: {near.title}</button> : null}
           <p className="mz-hint">{coarse
@@ -413,8 +409,10 @@ export default function Museum() {
       {intro ? (
         <MuseumIntro
           title={settings?.title} dedication={settings?.dedication} count={n} coarse={coarse}
-          onEnter={() => setIntro(false)}
-        />
+          isGift={!!gift} onEnter={() => setIntro(false)}
+        >
+          {gift ? null : <OpenGift onOpen={openGift} onFail={m => m && showToast(m, true)} />}
+        </MuseumIntro>
       ) : null}
 
       {lb ? (
@@ -454,7 +452,7 @@ export default function Museum() {
         />
       ) : null}
 
-      {showGift ? <GiftPanel settings={settings} rows={rows} demoLock={settings?.answer_hash === DEFAULT_ANSWER_HASH} onClose={() => setShowGift(false)} /> : null}
+      {showGift ? <GiftPanel settings={settings} rows={rows} adding={busy} onAdd={() => fileRef.current?.click()} onClose={() => setShowGift(false)} /> : null}
     </div>
   );
 }
@@ -486,12 +484,10 @@ const CSS = `
 .mz-btn[disabled]{opacity:.6;cursor:progress}
 .mz-primary{background:var(--brass);color:#1a1510;border-color:var(--brass)}
 .mz-primary:hover{background:var(--brass-hi)}
-.mz-icon{padding:9px 10px}
 .mz-ghost{background:transparent}
 .mz-danger{color:var(--danger);border-color:rgba(224,122,95,.45)}
 .mz-armed{background:var(--danger);color:#1a1210;border-color:var(--danger)}
 .mz-wide{width:100%;padding:12px 16px;font-size:1rem}
-.mz-banner{align-self:flex-start;font:inherit;font-size:.86rem;text-align:start;color:var(--fg);background:rgba(201,164,101,.16);border:1px solid rgba(201,164,101,.5);border-radius:4px;padding:8px 12px;cursor:pointer;max-width:32em}
 .mz-bottom{margin-top:auto;padding-bottom:14px;display:flex;flex-direction:column;align-items:center;gap:10px}
 .mz-near{background:var(--brass);color:#1a1510;border-color:var(--brass);font-size:.95rem;padding:10px 16px;max-width:100%}
 .mz-hint{margin:0;opacity:.8;font-size:.82rem;text-align:center;background:rgba(18,22,20,.55);padding:5px 10px;border-radius:3px;max-width:34em}
@@ -539,6 +535,7 @@ const CSS = `
   background:#181c19;border:1px solid var(--line);outline:1px solid rgba(201,164,101,.35);outline-offset:-8px;border-radius:6px;padding:34px 26px 26px}
 .mz-intro-card h1{margin:0;font-family:var(--display);font-weight:700;font-size:2.1rem;line-height:1.1;text-wrap:balance}
 .mz-intro-ded{margin:-2px 0 0;font-family:var(--display);font-size:1.15rem;color:var(--brass-hi)}
+.mz-intro-what{margin:0;font-size:1.05rem;line-height:1.5;text-wrap:balance}
 .mz-intro-count{margin:0;color:var(--muted);font-size:.85rem;font-variant-numeric:tabular-nums}
 .mz-intro-how{margin:0;padding:12px 0;list-style:none;display:flex;flex-direction:column;gap:9px;width:100%;text-align:start;border-block:1px solid var(--line)}
 .mz-intro-how li{font-size:.9rem;line-height:1.5;display:flex;align-items:center;gap:5px;flex-wrap:wrap}
@@ -559,8 +556,13 @@ const CSS = `
 .mz-lock-more{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
 .mz-check{display:flex;gap:9px;align-items:center;font-size:.92rem;cursor:pointer;min-height:32px}
 .mz-check input{width:19px;height:19px;accent-color:var(--brass);flex:none}
+.mz-gift-pics{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;border:1px solid var(--line);border-radius:4px;padding:10px 12px}
+.mz-gift-pics p{margin:0;font-size:.92rem;flex:1 1 11em}
+.mz-short{display:none}
 .mz-gift-ready{display:flex;flex-direction:column;gap:10px;border:1px solid rgba(201,164,101,.5);background:rgba(201,164,101,.1);border-radius:4px;padding:12px 14px}
 a.mz-btn{text-decoration:none}
-@media (max-width:480px){.mz-brand h1{font-size:1.15rem}.mz-lbl{display:none}.mz-btn{padding:9px 11px}.mz-lock-card h1{font-size:1.7rem}}
+@media (max-width:480px){.mz-brand h1{font-size:1.15rem}.mz-lbl{display:none}.mz-short{display:inline}.mz-btn{padding:9px 11px}
+  .mz-actions{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:6px;width:100%}.mz-actions .mz-btn{flex-direction:column;gap:4px;padding:8px 3px 7px;font-size:.76rem;min-height:52px}
+  .mz-toast{top:calc(env(safe-area-inset-top,0px) + 146px)}.mz-lock-card h1{font-size:1.7rem}}
 @media (prefers-reduced-motion:reduce){.mz-root *{animation:none!important;transition:none!important}}
 `;

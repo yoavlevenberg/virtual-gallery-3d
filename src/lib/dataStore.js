@@ -7,7 +7,7 @@
 // Visitor photos and videos are files in IndexedDB (blobStore.js); a row only holds the file's key.
 // What the browser refuses to store stays in memory for this tab only (object URLs).
 import { putFile, getFile, deleteFile, clearFiles } from "@/lib/blobStore";
-import { seedExhibits, seedSettings, DEFAULT_QUESTION, DEFAULT_HINT, DEFAULT_ANSWER_HASH } from "@/data/seed";
+import { seedExhibits, seedSettings, OLD_QUESTION, OLD_HINT, OLD_ANSWER_HASH } from "@/data/seed";
 
 const KEY = "vg3d-demo-v1";
 export const MAX_VIDEO_BYTES = 60 * 1024 * 1024;
@@ -120,11 +120,12 @@ export const Exhibit = {
 
 function settingsRow() {
   const row = { ...seedSettings(), ...(memory.settings || {}) };
-  // If the visitor changed the answer but kept the default texts, do not claim the answer is still "demo".
-  if (row.answer_hash && row.answer_hash !== DEFAULT_ANSWER_HASH) {
-    if (row.question === DEFAULT_QUESTION) row.question = "מה התשובה שהוגדרה בדמו הזה?";
-    if (row.hint === DEFAULT_HINT) row.hint = "";
-  }
+  // Settings saved while the demo still opened with its own question:
+  if (row.hint === OLD_HINT) row.hint = "";
+  if (row.question === OLD_QUESTION) {
+    if (row.answer_hash && row.answer_hash !== OLD_ANSWER_HASH) row.question = "מה התשובה שהוגדרה במוזיאון הזה?";   // own answer: stays locked
+    else { row.question = ""; row.answer_hash = ""; }                                                                // untouched demo lock: open
+  } else if (row.question && !row.answer_hash) row.answer_hash = OLD_ANSWER_HASH;   // own question, answer left as it was
   return row;
 }
 
